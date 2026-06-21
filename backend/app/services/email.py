@@ -121,6 +121,29 @@ def send_password_reset_email(
         smtp.send_message(message)
 
 
+def send_coupon_email(*, to_email: str, subject: str, body: str) -> None:
+    """Send a simple coupon email to a customer.
+
+    Args:
+        to_email: Recipient email address.
+        subject: Email subject line.
+        body: Plain‑text email body.
+    """
+    if not settings.SMTP_EMAIL or not settings.SMTP_APP_PASSWORD:
+        raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD must be configured to send emails")
+
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = settings.SMTP_EMAIL
+    message["To"] = to_email
+    message.set_content(body)
+
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
+        smtp.starttls()
+        smtp.login(settings.SMTP_EMAIL, settings.SMTP_APP_PASSWORD)
+        smtp.send_message(message)
+
+
 def send_receipt_email(
     *,
     to_email: str,

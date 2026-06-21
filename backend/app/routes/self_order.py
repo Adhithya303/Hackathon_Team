@@ -856,9 +856,11 @@ async def verify_razorpay_payment(order_id: int, payload: dict, db: Session = De
         if session:
             session.status = "closed"
             session.closed_at = datetime.utcnow()
+    _receipt_table_name = None  # resolved before email, safe for takeaway orders
     if order.table_id:
         table = db.query(TableMaster).filter(TableMaster.id == order.table_id).first()
         if table:
+            _receipt_table_name = table.table_number
             table.current_status = "available"
             table.current_order_id = None
             table.current_waiter_id = None
@@ -870,32 +872,34 @@ async def verify_razorpay_payment(order_id: int, payload: dict, db: Session = De
     db.commit()
     db.refresh(order)
 
-    # Send Receipt Email
+    # Send Receipt Email — wrapped in try/except so SMTP errors never crash a completed payment
     if order.customer_id:
         customer = db.query(Customer).filter(Customer.id == order.customer_id).first()
         if customer and customer.email:
-            items_list = []
-            for itm in order.items:
-                product = db.query(Product).filter(Product.id == itm.product_id).first()
-                if product:
-                    items_list.append({
-                        "name": product.name,
-                        "quantity": itm.quantity,
-                        "price": itm.unit_price
-                    })
-            table_name = table.table_number if ('table' in locals() and table) else None
-            
-            send_receipt_email(
-                to_email=customer.email,
-                customer_name=customer.name,
-                order_number=order.order_number,
-                table_name=table_name,
-                items=items_list,
-                subtotal=order.total,
-                tax=0,
-                discount=0,
-                grand_total=order.total,
-            )
+            try:
+                items_list = []
+                for itm in order.items:
+                    product = db.query(Product).filter(Product.id == itm.product_id).first()
+                    if product:
+                        items_list.append({
+                            "name": product.name,
+                            "quantity": itm.quantity,
+                            "price": itm.unit_price,
+                        })
+                send_receipt_email(
+                    to_email=customer.email,
+                    customer_name=customer.name,
+                    order_number=order.order_number,
+                    table_name=_receipt_table_name,
+                    items=items_list,
+                    subtotal=order.subtotal,
+                    tax=order.tax_total,
+                    discount=order.discount_total,
+                    grand_total=order.total,
+                )
+                print(f"[Email] Receipt sent to {customer.email} for order {order.order_number}")
+            except Exception as _mail_err:
+                print(f"[Email] Failed to send receipt to {customer.email}: {_mail_err}")
 
     serialized = _serialize_order(db, order)
     serialized["loyalty_points_awarded"] = loyalty_points_awarded

@@ -455,38 +455,34 @@ def _finalize_order_payment(
             "status": table.current_status if table else "reserved",
         })
 
-    # Send Receipt Email
+    # ── Send Receipt Email ────────────────────────────────────────────────────
     if order.customer_id:
         customer = db.query(Customer).filter(Customer.id == order.customer_id).first()
         if customer and customer.email:
-            # Build items
-            items_list = []
-            for itm in order.items:
-                product = db.query(Product).filter(Product.id == itm.product_id).first()
-                if product:
-                    items_list.append({
-                        "name": product.name,
-                        "quantity": itm.quantity,
-                        "price": itm.unit_price
-                    })
-            table_name = table.table_number if table else None
-            
-            # Since tax/discount are not explicitly fields in Order right now, we infer or just pass 0 if not tracked.
-            # Usually order.total is grand_total. 
-            # We'll just pass 0 for tax/discount if not available on the model, or calculate them if they are.
-            # Looking at schemas, tax and discount are not in Order model by default in this codebase (total is stored).
-            
-            send_receipt_email(
-                to_email=customer.email,
-                customer_name=customer.name,
-                order_number=order.order_number,
-                table_name=table_name,
-                items=items_list,
-                subtotal=order.total,
-                tax=0,
-                discount=0,
-                grand_total=order.total,
-            )
+            try:
+                items_list = []
+                for itm in order.items:
+                    product = db.query(Product).filter(Product.id == itm.product_id).first()
+                    if product:
+                        items_list.append({
+                            "name": product.name,
+                            "quantity": itm.quantity,
+                            "price": itm.unit_price,
+                        })
+                _table_name = table.table_number if table else None
+                send_receipt_email(
+                    to_email=customer.email,
+                    customer_name=customer.name,
+                    order_number=order.order_number,
+                    table_name=_table_name,
+                    items=items_list,
+                    subtotal=order.subtotal,
+                    tax=order.tax_total,
+                    discount=order.discount_total,
+                    grand_total=order.total,
+                )
+            except Exception as _mail_err:
+                print(f"[Email] Failed to send receipt to {customer.email}: {_mail_err}")
 
     return {
         "success": True,

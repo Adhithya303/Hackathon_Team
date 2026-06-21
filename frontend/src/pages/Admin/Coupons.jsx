@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../utils/api';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Mail, Users } from 'lucide-react';
 
 const Coupons = () => {
   const [coupons, setCoupons] = useState([]);
@@ -8,7 +8,7 @@ const Coupons = () => {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('coupons');
 
-  // Coupon state
+  // Coupon form state
   const [showCouponModal, setShowCouponModal] = useState(false);
   const [code, setCode] = useState('');
   const [couponType, setCouponType] = useState('percent');
@@ -17,6 +17,13 @@ const Coupons = () => {
   const [validFrom, setValidFrom] = useState('');
   const [validUntil, setValidUntil] = useState('');
   const [cError, setCError] = useState('');
+
+  // Email targeting state
+  const [sendToAll, setSendToAll] = useState(true);
+  const [customers, setCustomers] = useState([]);
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState([]);
+
+  // Popup
   const [popupMessage, setPopupMessage] = useState('');
   const [popupTitle, setPopupTitle] = useState('Constraint not satisfied');
 
@@ -30,12 +37,16 @@ const Coupons = () => {
 
   const fetchData = async () => {
     try {
-      const [cRes, pRes] = await Promise.all([
+      const [cRes, pRes, usersRes] = await Promise.all([
         api.get('/admin/coupons'),
-        api.get('/admin/promotions')
+        api.get('/admin/promotions'),
+        api.get('/admin/users'),
       ]);
       setCoupons(cRes.data);
       setPromos(pRes.data);
+      // Only show customers that have an email address
+      const withEmail = (usersRes.data.customers || []).filter((c) => c.email);
+      setCustomers(withEmail);
     } catch (e) {
       console.error(e);
     } finally {
@@ -65,6 +76,23 @@ const Coupons = () => {
 
   const closePopup = () => setPopupMessage('');
 
+  const toggleCustomer = (id) => {
+    setSelectedCustomerIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const resetCouponForm = () => {
+    setCode('');
+    setCouponVal('');
+    setMaxUses('');
+    setValidFrom('');
+    setValidUntil('');
+    setCError('');
+    setSendToAll(true);
+    setSelectedCustomerIds([]);
+  };
+
   const handleAddCoupon = async (e) => {
     e.preventDefault();
     setCError('');
@@ -78,46 +106,50 @@ const Coupons = () => {
       setCError('Coupon code is required');
       return;
     }
-
     if (!Number.isFinite(parsedValue) || parsedValue <= 0) {
       openPopup('Coupon value must be greater than 0');
       setCError('Coupon value must be greater than 0');
       return;
     }
-
     if (couponType === 'percent' && parsedValue > 100) {
       openPopup('Percentage discount cannot be greater than 100');
       setCError('Percentage discount cannot be greater than 100');
       return;
     }
-
     if (parsedMaxUses !== null && (!Number.isInteger(parsedMaxUses) || parsedMaxUses <= 0)) {
       openPopup('Max uses must be a positive whole number');
       setCError('Max uses must be a positive whole number');
       return;
     }
-
     if (validFrom && validUntil && validUntil < validFrom) {
       openPopup('Valid until date cannot be earlier than valid from date');
       setCError('Valid until date cannot be earlier than valid from date');
       return;
     }
+    if (!sendToAll && selectedCustomerIds.length === 0) {
+      openPopup('Please select at least one customer, or choose "All Customers".');
+      setCError('Select at least one customer or switch to All Customers.');
+      return;
+    }
 
     try {
-      await api.post('/admin/coupons', {
+      const payload = {
         code: normalizedCode,
         discount_type: couponType,
         value: parsedValue,
         max_uses: parsedMaxUses,
         valid_from: validFrom || null,
-        valid_until: validUntil || null
-      });
+        valid_until: validUntil || null,
+      };
+
+      // Only pass target_customer_ids when specific users are chosen
+      if (!sendToAll) {
+        payload.target_customer_ids = selectedCustomerIds;
+      }
+
+      await api.post('/admin/coupons', payload);
       setShowCouponModal(false);
-      setCode('');
-      setCouponVal('');
-      setMaxUses('');
-      setValidFrom('');
-      setValidUntil('');
+      resetCouponForm();
       fetchData();
     } catch (err) {
       const message = extractApiError(err, 'Failed to create coupon');
@@ -135,7 +167,7 @@ const Coupons = () => {
         scope: 'order',
         min_order_amount: Number(minOrder),
         discount_type: promoType,
-        value: Number(promoVal)
+        value: Number(promoVal),
       });
       setShowPromoModal(false);
       setPromoName('');
@@ -154,7 +186,7 @@ const Coupons = () => {
     try {
       await api.delete(`/admin/coupons/${id}`);
       fetchData();
-    } catch (e) {
+    } catch {
       alert('Failed to delete coupon');
     }
   };
@@ -164,7 +196,7 @@ const Coupons = () => {
     try {
       await api.delete(`/admin/promotions/${id}`);
       fetchData();
-    } catch (e) {
+    } catch {
       alert('Failed to delete promotion');
     }
   };
@@ -181,13 +213,15 @@ const Coupons = () => {
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6 font-body">
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="font-headline font-bold text-2xl text-on-surface">Coupons & Campaigns</h1>
-          <p className="text-secondary text-sm">Configure billing discounts via manually entered coupon codes or automated bill-value promotions.</p>
+          <h1 className="font-headline font-bold text-2xl text-on-surface">Coupons &amp; Campaigns</h1>
+          <p className="text-secondary text-sm">
+            Configure billing discounts via manually entered coupon codes or automated bill-value promotions.
+          </p>
         </div>
         <div>
           {tab === 'coupons' ? (
             <button
-              onClick={() => setShowCouponModal(true)}
+              onClick={() => { resetCouponForm(); setShowCouponModal(true); }}
               className="flex items-center gap-2 px-4 py-2.5 bg-primary text-on-primary rounded-xl hover:bg-primary/95 text-sm font-semibold transition-all shadow"
             >
               <Plus size={18} />
@@ -225,7 +259,7 @@ const Coupons = () => {
         </button>
       </div>
 
-      {/* Coupons View */}
+      {/* Coupons Table */}
       {tab === 'coupons' && (
         <div className="overflow-x-auto bg-surface-container-low border border-outline/10 rounded-2xl">
           <table className="w-full text-left border-collapse">
@@ -272,25 +306,7 @@ const Coupons = () => {
         </div>
       )}
 
-      {popupMessage && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-outline/10 bg-surface p-5 shadow-2xl">
-            <h4 className="font-headline text-base font-bold text-on-surface">{popupTitle}</h4>
-            <p className="mt-2 text-sm text-secondary">{popupMessage}</p>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={closePopup}
-                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary/95"
-              >
-                OK
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Promos View */}
+      {/* Promos Table */}
       {tab === 'promos' && (
         <div className="overflow-x-auto bg-surface-container-low border border-outline/10 rounded-2xl">
           <table className="w-full text-left border-collapse">
@@ -335,28 +351,56 @@ const Coupons = () => {
         </div>
       )}
 
-      {/* Coupon Modal */}
+      {/* Popup */}
+      {popupMessage && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-outline/10 bg-surface p-5 shadow-2xl">
+            <h4 className="font-headline text-base font-bold text-on-surface">{popupTitle}</h4>
+            <p className="mt-2 text-sm text-secondary">{popupMessage}</p>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={closePopup}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary/95"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Coupon Modal ─────────────────────────────────────── */}
       {showCouponModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-surface border border-outline/10 p-6 rounded-2xl w-full max-w-md space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-surface border border-outline/10 p-6 rounded-2xl w-full max-w-lg space-y-4 my-8">
             <h3 className="font-headline font-bold text-lg text-on-surface">Create New Coupon</h3>
             <form onSubmit={handleAddCoupon} className="space-y-4">
-              {cError && <p className="text-xs text-error font-semibold bg-error/10 p-3 rounded">{cError}</p>}
+              {cError && (
+                <p className="text-xs text-error font-semibold bg-error/10 p-3 rounded">{cError}</p>
+              )}
+
+              {/* Code */}
               <div>
                 <label className="block text-xs font-semibold text-secondary uppercase mb-1">Coupon Code</label>
                 <input
-                  type="text" required
+                  type="text"
+                  required
                   placeholder="e.g. WELCOME20"
                   className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm uppercase"
-                  value={code} onChange={(e) => setCode(e.target.value)}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
                 />
               </div>
+
+              {/* Type + Value */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-secondary uppercase mb-1">Discount Type</label>
                   <select
                     className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                    value={couponType} onChange={(e) => setCouponType(e.target.value)}
+                    value={couponType}
+                    onChange={(e) => setCouponType(e.target.value)}
                   >
                     <option value="percent">Percentage (%)</option>
                     <option value="fixed">Fixed (Rs.)</option>
@@ -365,29 +409,39 @@ const Coupons = () => {
                 <div>
                   <label className="block text-xs font-semibold text-secondary uppercase mb-1">Value</label>
                   <input
-                    type="number" required min="1"
-                    className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
+                    type="number"
+                    required
+                    min="1"
                     step="0.01"
                     max={couponType === 'percent' ? 100 : undefined}
-                    value={couponVal} onChange={(e) => setCouponVal(e.target.value)}
+                    className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
+                    value={couponVal}
+                    onChange={(e) => setCouponVal(e.target.value)}
                   />
                 </div>
               </div>
+
+              {/* Max Uses */}
               <div>
                 <label className="block text-xs font-semibold text-secondary uppercase mb-1">Max Uses (Optional)</label>
                 <input
-                  type="number" min="1"
+                  type="number"
+                  min="1"
                   className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                  value={maxUses} onChange={(e) => setMaxUses(e.target.value)}
+                  value={maxUses}
+                  onChange={(e) => setMaxUses(e.target.value)}
                 />
               </div>
+
+              {/* Validity dates */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-secondary uppercase mb-1">Valid From (Optional)</label>
                   <input
                     type="date"
                     className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                    value={validFrom} onChange={(e) => setValidFrom(e.target.value)}
+                    value={validFrom}
+                    onChange={(e) => setValidFrom(e.target.value)}
                   />
                 </div>
                 <div>
@@ -395,14 +449,119 @@ const Coupons = () => {
                   <input
                     type="date"
                     className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                    value={validUntil} onChange={(e) => setValidUntil(e.target.value)}
+                    value={validUntil}
+                    onChange={(e) => setValidUntil(e.target.value)}
                   />
                 </div>
               </div>
+
+              {/* ── Email Targeting ───────────────────────────── */}
+              <div className="border border-outline/10 rounded-xl p-4 bg-surface-container-low space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-secondary uppercase">
+                  <Mail size={14} />
+                  Notify Customers via Email
+                </div>
+
+                {/* Radio buttons */}
+                <div className="flex gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer text-sm">
+                    <input
+                      type="radio"
+                      name="emailTarget"
+                      checked={sendToAll}
+                      onChange={() => { setSendToAll(true); setSelectedCustomerIds([]); }}
+                      className="accent-primary"
+                    />
+                    <span className="font-medium">All Customers</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-sm">
+                    <input
+                      type="radio"
+                      name="emailTarget"
+                      checked={!sendToAll}
+                      onChange={() => setSendToAll(false)}
+                      className="accent-primary"
+                    />
+                    <span className="font-medium">Specific Customers</span>
+                  </label>
+                </div>
+
+                {sendToAll && (
+                  <p className="text-xs text-secondary">
+                    An email will be sent to all <strong>{customers.length}</strong> customers who have a registered email address.
+                  </p>
+                )}
+
+                {/* Customer checklist */}
+                {!sendToAll && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-xs text-secondary">
+                      <Users size={13} />
+                      {customers.length > 0
+                        ? `${selectedCustomerIds.length} of ${customers.length} selected`
+                        : 'No customers with email addresses found.'}
+                    </div>
+                    {customers.length > 0 && (
+                      <>
+                        {/* Select / Deselect all shortcut */}
+                        <div className="flex gap-3 text-xs mb-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCustomerIds(customers.map((c) => c.id))}
+                            className="text-primary underline"
+                          >
+                            Select all
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCustomerIds([])}
+                            className="text-secondary underline"
+                          >
+                            Clear
+                          </button>
+                        </div>
+
+                        <div className="max-h-44 overflow-y-auto border border-outline/10 rounded-lg divide-y divide-outline/10">
+                          {customers.map((c) => {
+                            const checked = selectedCustomerIds.includes(c.id);
+                            return (
+                              <label
+                                key={c.id}
+                                className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors ${
+                                  checked ? 'bg-primary/5' : 'hover:bg-surface-container-high'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleCustomer(c.id)}
+                                  className="accent-primary"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-sm font-medium text-on-surface truncate">{c.name}</p>
+                                  <p className="text-xs text-secondary truncate">{c.email}</p>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+
+                    {!sendToAll && selectedCustomerIds.length > 0 && (
+                      <p className="text-xs text-amber-600 font-medium">
+                        ⚠️ This coupon will only be redeemable by the selected {selectedCustomerIds.length} customer(s).
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowCouponModal(false)}
+                  onClick={() => { setShowCouponModal(false); resetCouponForm(); }}
                   className="px-4 py-2 border border-outline/10 rounded-lg text-sm font-semibold hover:bg-surface-container"
                 >
                   Cancel
@@ -411,7 +570,7 @@ const Coupons = () => {
                   type="submit"
                   className="px-4 py-2 bg-primary text-on-primary rounded-lg text-sm font-semibold hover:bg-primary/95"
                 >
-                  Save Coupon
+                  Save &amp; Notify
                 </button>
               </div>
             </form>
@@ -419,7 +578,7 @@ const Coupons = () => {
         </div>
       )}
 
-      {/* Promo Modal */}
+      {/* ── Promo Modal ───────────────────────────────────────── */}
       {showPromoModal && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-surface border border-outline/10 p-6 rounded-2xl w-full max-w-md space-y-4">
@@ -429,19 +588,24 @@ const Coupons = () => {
               <div>
                 <label className="block text-xs font-semibold text-secondary uppercase mb-1">Campaign Name</label>
                 <input
-                  type="text" required
+                  type="text"
+                  required
                   placeholder="e.g. Bulk discount 10%"
                   className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                  value={promoName} onChange={(e) => setPromoName(e.target.value)}
+                  value={promoName}
+                  onChange={(e) => setPromoName(e.target.value)}
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-secondary uppercase mb-1">Min Bill Threshold (Rs.)</label>
                 <input
-                  type="number" required min="1"
+                  type="number"
+                  required
+                  min="1"
                   placeholder="e.g. 500"
                   className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                  value={minOrder} onChange={(e) => setMinOrder(e.target.value)}
+                  value={minOrder}
+                  onChange={(e) => setMinOrder(e.target.value)}
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -449,7 +613,8 @@ const Coupons = () => {
                   <label className="block text-xs font-semibold text-secondary uppercase mb-1">Discount Type</label>
                   <select
                     className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                    value={promoType} onChange={(e) => setPromoType(e.target.value)}
+                    value={promoType}
+                    onChange={(e) => setPromoType(e.target.value)}
                   >
                     <option value="percent">Percentage (%)</option>
                     <option value="fixed">Fixed (Rs.)</option>
@@ -458,9 +623,12 @@ const Coupons = () => {
                 <div>
                   <label className="block text-xs font-semibold text-secondary uppercase mb-1">Discount Value</label>
                   <input
-                    type="number" required min="1"
+                    type="number"
+                    required
+                    min="1"
                     className="w-full p-3 bg-surface-container-low border border-outline/10 rounded-lg text-sm"
-                    value={promoVal} onChange={(e) => setPromoVal(e.target.value)}
+                    value={promoVal}
+                    onChange={(e) => setPromoVal(e.target.value)}
                   />
                 </div>
               </div>
@@ -483,7 +651,6 @@ const Coupons = () => {
           </div>
         </div>
       )}
-
     </div>
   );
 };

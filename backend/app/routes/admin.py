@@ -309,14 +309,46 @@ def create_coupon(coupon_in: CouponCreate, db: Session = Depends(get_db), curren
         db.rollback()
         raise HTTPException(status_code=400, detail="Invalid coupon data. For percentage discounts, value must be between 0 and 100")
     db.refresh(new_coupon)
-    
+
+    # Determine target customers
+    if hasattr(coupon_in, 'target_customer_ids') and coupon_in.target_customer_ids:
+        target_ids = coupon_in.target_customer_ids
+    else:
+        # All customers
+        target_ids = [row[0] for row in db.query(Customer.id).filter(Customer.email != None).all()]
+    # Add targets if any specific ids provided
     if hasattr(coupon_in, 'target_customer_ids') and coupon_in.target_customer_ids:
         for cust_id in coupon_in.target_customer_ids:
             target = CouponTarget(coupon_id=new_coupon.id, customer_id=cust_id)
             db.add(target)
         db.commit()
         db.refresh(new_coupon)
-    
+
+    # Send emails
+    from app.services.email import send_coupon_email
+    # Prepare email content
+    subject = f"New Coupon Code: {new_coupon.code}"
+    body_lines = [
+        f"Dear Customer,",
+        f"We are excited to offer you a new coupon code.",
+        f"Code: {new_coupon.code}",
+        f"Discount Type: {new_coupon.discount_type}",
+        f"Value: {'%s%%' % new_coupon.value if new_coupon.discount_type == 'percent' else f'Rs.{new_coupon.value}'}",
+        f"Valid From: {new_coupon.valid_from if new_coupon.valid_from else 'Immediately'}",
+        f"Valid Until: {new_coupon.valid_until if new_coupon.valid_until else 'No expiry'}",
+        "Enjoy your discount!",
+        "— iTech Canteen"
+    ]
+    body = "\n".join(body_lines)
+    # Fetch customers with emails
+    customers = db.query(Customer).filter(Customer.id.in_(target_ids), Customer.email != None).all()
+    for cust in customers:
+        try:
+            send_coupon_email(to_email=cust.email, subject=subject, body=body)
+        except Exception as e:
+            # Log but continue
+            print(f"Failed to send coupon email to {cust.email}: {e}")
+
     # Format response
     response_data = {
         "id": new_coupon.id,

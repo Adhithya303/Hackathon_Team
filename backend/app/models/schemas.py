@@ -224,6 +224,7 @@ class CouponCreate(BaseModel):
     max_uses: Optional[int] = None
     valid_from: Optional[date] = None
     valid_until: Optional[date] = None
+    target_customer_ids: Optional[List[int]] = None
 
 class ApplyCouponRequest(BaseModel):
     code: str
